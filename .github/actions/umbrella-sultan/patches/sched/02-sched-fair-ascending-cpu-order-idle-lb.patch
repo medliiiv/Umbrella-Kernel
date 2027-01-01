@@ -1,0 +1,20 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] sched/fair: Iterate in ascending CPU order when doing idle load balance
+
+Ported from kerneltoast/android_kernel_google_tensynos commit bf7443e55e.
+---
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -12316,11 +12316,7 @@
+ 	 */
+ 	smp_mb();
+ 
+-	/*
+-	 * Start with the next CPU after this_cpu so we will end with this_cpu and let a
+-	 * chance for other idle cpu to pull load.
+-	 */
+-	for_each_cpu_wrap(balance_cpu,  nohz.idle_cpus_mask, this_cpu+1) {
++	for_each_cpu(balance_cpu, nohz.idle_cpus_mask) {
+ 		if (!idle_cpu(balance_cpu))
+ 			continue;
+ 

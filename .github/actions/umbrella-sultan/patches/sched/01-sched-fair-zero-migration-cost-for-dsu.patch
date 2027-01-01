@@ -1,0 +1,16 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] sched/fair: Set migration cost to zero to leverage DynamIQ Shared Unit
+
+Ported from kerneltoast/android_kernel_google_tensynos commit 9fdc36b532.
+---
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -106,7 +106,7 @@
+  */
+ unsigned int sysctl_sched_child_runs_first __read_mostly;
+ 
+-const_debug unsigned int sysctl_sched_migration_cost	= 500000UL;
++const_debug unsigned int sysctl_sched_migration_cost	= 0UL;
+ 
+ int sched_thermal_decay_shift;
+ static int __init setup_sched_thermal_decay_shift(char *str)

@@ -1,0 +1,17 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] sched/fair: Compile out NUMA code entirely when NUMA is disabled
+
+Ported from kerneltoast/android_kernel_google_tensynos commit ba4fdf7fa6.
+---
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -12758,7 +12758,8 @@
+ 		entity_tick(cfs_rq, se, queued);
+ 	}
+ 
+-	if (static_branch_unlikely(&sched_numa_balancing))
++	if (IS_ENABLED(CONFIG_NUMA_BALANCING) &&
++	    static_branch_unlikely(&sched_numa_balancing))
+ 		task_tick_numa(rq, curr);
+ 
+ 	update_misfit_status(curr, rq);
