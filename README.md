@@ -1,6 +1,25 @@
 <div align="center">
 
-# Wild Kernels for Android devices running GKI 2.0 (5.10+)
+# Umbrella Kernel (`android15-6.6` GKI)
+
+Custom KMI-safe GKI kernel for **Nothing Phone (4a) Pro** (`froggerpro`, Snapdragon 7 Gen 4) built on `WildKernels/GKI_KernelSU_SUSFS` with **BakaSU**, **SUSFS v2.4.0**, built-in **`CONFIG_NOMOUNT=y`**, **Baseband Guard**, and **22 deduplicated Sultan Kernel optimizations**.
+
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![Feature Matrix](https://img.shields.io/badge/docs-FEATURE__MATRIX-informational.svg)](docs/FEATURE_MATRIX.md)
+
+</div>
+
+> [!IMPORTANT]
+> - **Branch layout**: `upstream-susfs` (upstream mirror) · `umbrella-dev` (active development) · `umbrella-release` (ABI-verified releases)
+> - **Build pipeline**: Run Actions → **Build Umbrella Kernel (Nothing Phone 4a Pro)** (`.github/workflows/umbrella-build.yml`)
+> - **Safety gates**: `fuzz=0` patch apply, zero `*-Rejects`, `abi-gate` (`0` differing CRCs vs stock `android15-6.6`), built-in `CONFIG_NOMOUNT=y`, `SHA256SUMS.txt`, and `CHANGELOG.md`.
+> - See **[docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md)** for the full deduplication audit, ported Sultan commits, and dropped KMI-unsafe candidates.
+
+---
+
+<div align="center">
+
+## Upstream Base: Wild Kernels for Android devices running GKI 2.0 (5.10+)
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![Third-Party Notices](https://img.shields.io/badge/notices-THIRD__PARTY_NOTICES-lightgrey.svg)](THIRD_PARTY_NOTICES.md)
