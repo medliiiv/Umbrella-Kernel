@@ -1,0 +1,17 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] cpufreq: schedutil: Don't affine kthreads if DVFS is allowed from any CPU
+
+Ported from kerneltoast/android_kernel_google_tensynos commit 2098d80493.
+---
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -668,7 +668,8 @@
+ 	}
+ 
+ 	sg_policy->thread = thread;
+-	kthread_bind_mask(thread, policy->related_cpus);
++	if (!policy->dvfs_possible_from_any_cpu)
++		kthread_bind_mask(thread, policy->related_cpus);
+ 	init_irq_work(&sg_policy->irq_work, sugov_irq_work);
+ 	mutex_init(&sg_policy->work_lock);
+ 

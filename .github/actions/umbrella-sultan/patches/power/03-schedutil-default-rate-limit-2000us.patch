@@ -1,0 +1,16 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] cpufreq: schedutil: Set default rate limit to 2000 us
+
+Ported from kerneltoast/android_kernel_google_tensynos commit 627184a51c.
+---
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -745,7 +745,7 @@
+ 		goto stop_kthread;
+ 	}
+ 
+-	tunables->rate_limit_us = cpufreq_policy_transition_delay_us(policy);
++	tunables->rate_limit_us = 2000;
+ 
+ 	policy->governor_data = sg_policy;
+ 	sg_policy->tunables = tunables;

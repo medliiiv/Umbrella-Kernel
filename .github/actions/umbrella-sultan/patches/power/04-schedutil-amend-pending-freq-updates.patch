@@ -1,0 +1,18 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] cpufreq: schedutil: Allow freq updates to be amended before they're set
+
+Ported from kerneltoast/android_kernel_google_tensynos commit 7a34bead7b.
+---
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -89,6 +89,10 @@
+ 		return true;
+ 	}
+ 
++	/* If the last frequency wasn't set yet then we can still amend it */
++	if (sg_policy->work_in_progress)
++		return true;
++
+ 	delta_ns = time - sg_policy->last_freq_update_time;
+ 
+ 	return delta_ns >= sg_policy->freq_update_delay_ns;
