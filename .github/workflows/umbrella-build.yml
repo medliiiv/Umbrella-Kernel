@@ -1,0 +1,453 @@
+name: Build Umbrella Kernel (Nothing Phone 4a Pro)
+
+permissions:
+  contents: write
+  actions: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      ack_release_month:
+        description: "ACK release month (2026-04 = android15-6.6.127)"
+        type: string
+        default: "2026-04"
+      page_size:
+        description: "ARM64 page size"
+        type: choice
+        options:
+          - 4k
+          - 16k
+        default: 4k
+      brand_name:
+        description: "Kernel branding suffix"
+        type: string
+        default: "Umbrella"
+      keep_kmi:
+        description: "Keep stock KMI generation suffix (-8)"
+        type: boolean
+        default: true
+      allow_version_mismatch:
+        description: "Must remain false for strict KMI safety"
+        type: boolean
+        default: false
+      commit_mode:
+        description: "verified = audited pins, latest = branch tips"
+        type: choice
+        options:
+          - verified
+          - latest
+        default: verified
+      use_susfs:
+        description: "SUSFS inline stealth hooks"
+        type: boolean
+        default: true
+      use_nomount:
+        description: "Built-in CONFIG_NOMOUNT=y + LKM metamodule"
+        type: boolean
+        default: true
+      use_bbg:
+        description: "Baseband Guard"
+        type: boolean
+        default: true
+      use_perf:
+        description: "WildKernels curated perf patches (20 patches)"
+        type: boolean
+        default: true
+      use_sultan:
+        description: "Umbrella Sultan KMI-safe optimizations (22 patches)"
+        type: boolean
+        default: true
+      use_bpf:
+        description: "BPF stack (BTF + eBPF + FUSE-BPF)"
+        type: boolean
+        default: true
+      use_misc:
+        description: "Misc baseline (OVERLAY_FS, TMPFS_XATTR/POSIX_ACL, KALLSYMS_ALL)"
+        type: boolean
+        default: true
+      use_net:
+        description: "Networking extras (BBR/CAKE/WireGuard/IPSet)"
+        type: boolean
+        default: false
+      use_ds:
+        description: "DroidSpaces"
+        type: boolean
+        default: false
+      use_usba:
+        description: "USB Arsenal"
+        type: boolean
+        default: false
+      use_ntsync:
+        description: "NTSync"
+        type: boolean
+        default: false
+      use_ptrace:
+        description: "Ptrace patch"
+        type: boolean
+        default: false
+      use_unicode:
+        description: "Unicode fix"
+        type: boolean
+        default: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sublevel: ${{ steps.meta.outputs.sublevel }}
+      feature_set: ${{ steps.meta.outputs.feature_set }}
+      source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+      build_timestamp: ${{ steps.meta.outputs.build_timestamp }}
+      bakasu_commit: ${{ steps.meta.outputs.bakasu_commit }}
+      susfs_commit: ${{ steps.meta.outputs.susfs_commit }}
+      nomount_commit: ${{ steps.meta.outputs.nomount_commit }}
+      kernel_patches_commit: ${{ steps.meta.outputs.kernel_patches_commit }}
+      anykernel3_commit: ${{ steps.meta.outputs.anykernel3_commit }}
+      file_base: ${{ steps.meta.outputs.file_base }}
+      manager_list: ${{ steps.manager.outputs.manager_list }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Resolve pinned/latest Umbrella Kernel sources
+        id: meta
+        shell: bash
+        env:
+          RUN_STARTED_AT: ${{ github.run_started_at }}
+          COMMIT_MODE: ${{ inputs.commit_mode }}
+          ACK_MONTH: ${{ inputs.ack_release_month }}
+          PAGE_SIZE: ${{ inputs.page_size }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$RUN_STARTED_AT" ]; then
+            SOURCE_DATE_EPOCH="$(date -u -d "$RUN_STARTED_AT" +%s)"
+          else
+            SOURCE_DATE_EPOCH="$(date -u +%s)"
+          fi
+          BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %H:%M:%S UTC %Y')"
+
+          SUBLEVEL="$(jq -r --arg m "$ACK_MONTH" '.include[] | select(.date == $m and .disabled != true) | .sublevel' .github/config/android15-6.6.json | head -n1)"
+          if [ -z "$SUBLEVEL" ]; then
+            echo "::error::No enabled android15-6.6 target matches ack_release_month='$ACK_MONTH'"
+            exit 1
+          fi
+
+          retry() {
+            local n=0
+            until [ "$n" -ge 5 ]; do
+              "$@" && return 0
+              n=$((n+1))
+              echo "retry $n/5 failed for: $*" >&2
+              sleep 5
+            done
+            return 1
+          }
+          resolve_sha() {
+            retry git ls-remote "$1" "$2" | awk '{print $1; exit}'
+          }
+          pick() {
+            local pinned="$1" repo="$2" ref="$3"
+            if [ "$COMMIT_MODE" = "verified" ] && [ -n "$pinned" ]; then
+              echo "$pinned"
+            else
+              resolve_sha "$repo" "$ref"
+            fi
+          }
+          emit() {
+            if [ -z "$2" ] || ! [[ "$2" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Failed to resolve $1 (got: ${2:-empty})"
+              exit 1
+            fi
+            echo "$1=$2" >> "$GITHUB_OUTPUT"
+          }
+
+          # Verified pins synced from WildKernels/GKI_KernelSU_SUSFS@096dfebc
+          PIN_BAKASU="e2a78aaaa089afe856797f5606aef766834a5ef3"
+          PIN_SUSFS_A15_6_6="51df29b77b40581f823d322bb3948260049b9060"
+
+          BAKASU_COMMIT="$(pick "$PIN_BAKASU" https://github.com/Baka-SU/BakaSU.git refs/heads/main)"
+          SUSFS_COMMIT="$(pick "$PIN_SUSFS_A15_6_6" https://gitlab.com/simonpunk/susfs4ksu.git refs/heads/gki-android15-6.6)"
+          NOMOUNT_COMMIT="$(resolve_sha https://github.com/maxsteeel/nomount.git refs/heads/dev)"
+          KERNEL_PATCHES_COMMIT="$(resolve_sha https://github.com/WildKernels/kernel_patches.git refs/heads/main)"
+          ANYKERNEL3_COMMIT="$(resolve_sha https://github.com/WildKernels/AnyKernel3.git refs/heads/gki-2.0)"
+
+          FEATURES=""
+          [ "${{ inputs.use_susfs }}" = "true" ]   && FEATURES="${FEATURES}SUSFS+"
+          [ "${{ inputs.use_nomount }}" = "true" ] && FEATURES="${FEATURES}NoMount+"
+          [ "${{ inputs.use_bbg }}" = "true" ]     && FEATURES="${FEATURES}BBG+"
+          [ "${{ inputs.use_net }}" = "true" ]     && FEATURES="${FEATURES}NET+"
+          [ "${{ inputs.use_ds }}" = "true" ]      && FEATURES="${FEATURES}DS+"
+          [ "${{ inputs.use_usba }}" = "true" ]    && FEATURES="${FEATURES}USBA+"
+          [ "${{ inputs.use_ntsync }}" = "true" ]  && FEATURES="${FEATURES}NTSync+"
+          [ "${{ inputs.use_ptrace }}" = "true" ]  && FEATURES="${FEATURES}Ptrace+"
+          [ "${{ inputs.use_unicode }}" = "true" ] && FEATURES="${FEATURES}Unicode+"
+          [ "${{ inputs.use_perf }}" = "true" ]    && FEATURES="${FEATURES}Perf+"
+          [ "${{ inputs.use_sultan }}" = "true" ]  && FEATURES="${FEATURES}Sultan+"
+          [ "${{ inputs.use_misc }}" = "true" ]    && FEATURES="${FEATURES}Misc+"
+          [ "${{ inputs.use_bpf }}" = "true" ]     && FEATURES="${FEATURES}BPF+"
+          FEATURES="${FEATURES%+}"
+
+          FILE_BASE="6.6.${SUBLEVEL}-android15-${ACK_MONTH}-BakaSU"
+          if [ "$PAGE_SIZE" = "16k" ]; then
+            FILE_BASE="${FILE_BASE}-16k"
+          fi
+
+          emit bakasu_commit "$BAKASU_COMMIT"
+          emit susfs_commit "$SUSFS_COMMIT"
+          emit nomount_commit "$NOMOUNT_COMMIT"
+          emit kernel_patches_commit "$KERNEL_PATCHES_COMMIT"
+          emit anykernel3_commit "$ANYKERNEL3_COMMIT"
+          echo "sublevel=$SUBLEVEL" >> "$GITHUB_OUTPUT"
+          echo "feature_set=$FEATURES" >> "$GITHUB_OUTPUT"
+          echo "source_date_epoch=$SOURCE_DATE_EPOCH" >> "$GITHUB_OUTPUT"
+          echo "build_timestamp=$BUILD_TIMESTAMP" >> "$GITHUB_OUTPUT"
+          echo "file_base=$FILE_BASE" >> "$GITHUB_OUTPUT"
+          echo "Target: $FILE_BASE | Features: $FEATURES"
+
+      - name: Resolve BakaSU Manager APK
+        id: manager
+        uses: ./.github/actions/resolve-managers
+        with:
+          root_flavor: BakaSU
+          all_flavors: bakasu
+          allow_fallback: 'true'
+          root_matrix: '[{"root_flavor":"bakasu","variant":"BakaSU","root_commit":"${{ steps.meta.outputs.bakasu_commit }}"}]'
+
+  build-nomount-module:
+    needs: resolve
+    if: inputs.use_nomount
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build pinned NoMount metamodule
+        id: nm
+        uses: ./.github/actions/nomount-metamodule
+        with:
+          commit: ${{ needs.resolve.outputs.nomount_commit }}
+      - name: Upload NoMount metamodule
+        uses: actions/upload-artifact@v7
+        with:
+          name: NoMount-Metamodule
+          path: ${{ steps.nm.outputs.module_path }}
+          if-no-files-found: error
+          compression-level: 9
+
+  fetch-manager:
+    needs: resolve
+    if: needs.resolve.outputs.manager_list != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch BakaSU Manager APK
+        uses: ./.github/actions/list-manager-apks
+        with:
+          manager_list: ${{ needs.resolve.outputs.manager_list }}
+      - name: Upload Manager APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: Umbrella-Manager-APK
+          path: manager_apks/
+          if-no-files-found: warn
+
+  build-kernel:
+    needs:
+      - resolve
+      - build-nomount-module
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && (needs.build-nomount-module.result == 'success' || needs.build-nomount-module.result == 'skipped') }}
+    uses: ./.github/workflows/build.yml
+    with:
+      version: android15-6.6
+      android_version: android15
+      kernel_version: "6.6"
+      sublevel: ${{ needs.resolve.outputs.sublevel }}
+      ack_release_month: ${{ inputs.ack_release_month }}
+      variant: BakaSU
+      feature_set: ${{ needs.resolve.outputs.feature_set }}
+      susfs_commit: ${{ needs.resolve.outputs.susfs_commit }}
+      root_flavor: bakasu
+      root_commit: ${{ needs.resolve.outputs.bakasu_commit }}
+      nomount_commit: ${{ needs.resolve.outputs.nomount_commit }}
+      kernel_patches_commit: ${{ needs.resolve.outputs.kernel_patches_commit }}
+      anykernel3_commit: ${{ needs.resolve.outputs.anykernel3_commit }}
+      source_date_epoch: ${{ needs.resolve.outputs.source_date_epoch }}
+      build_timestamp: ${{ needs.resolve.outputs.build_timestamp }}
+      brand_name: ${{ inputs.brand_name }}
+      keep_kmi: ${{ inputs.keep_kmi }}
+      allow_version_mismatch: ${{ inputs.allow_version_mismatch }}
+      page_size: ${{ inputs.page_size }}
+    secrets: inherit
+
+  package-umbrella-release:
+    needs:
+      - resolve
+      - build-kernel
+      - build-nomount-module
+      - fetch-manager
+    if: ${{ !cancelled() && needs.build-kernel.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: staging
+
+      - name: Run safety gates, repack AnyKernel3, generate SHA256SUMS & CHANGELOG
+        shell: bash
+        env:
+          FILE_BASE: ${{ needs.resolve.outputs.file_base }}
+          SUBLEVEL: ${{ needs.resolve.outputs.sublevel }}
+          FEATURES: ${{ needs.resolve.outputs.feature_set }}
+          BAKASU_SHA: ${{ needs.resolve.outputs.bakasu_commit }}
+          SUSFS_SHA: ${{ needs.resolve.outputs.susfs_commit }}
+          NOMOUNT_SHA: ${{ needs.resolve.outputs.nomount_commit }}
+          USE_NOMOUNT: ${{ inputs.use_nomount }}
+          USE_SULTAN: ${{ inputs.use_sultan }}
+          BRAND: ${{ inputs.brand_name }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          OUT="release-bundle"
+          mkdir -p "$OUT"
+
+          echo "=== Artifacts present ==="
+          find staging -maxdepth 3 -type f | sort
+
+          # Gate 1: Zero Rejects
+          if [ -d "staging/${FILE_BASE}-Rejects" ] && [ -n "$(find "staging/${FILE_BASE}-Rejects" -type f)" ]; then
+            echo "::error title=Reject Gate::Patch reject artifacts detected!"
+            find "staging/${FILE_BASE}-Rejects" -type f
+            exit 1
+          fi
+          echo "[OK] Zero patch rejects"
+
+          # Gate 2: KMI / ABI Gate
+          ABI_FILE="$(find "staging/${FILE_BASE}-BuildInfo" -name 'abi-gate.txt' | head -n1)"
+          if [ -z "$ABI_FILE" ] || [ ! -s "$ABI_FILE" ]; then
+            echo "::error title=ABI Gate::abi-gate.txt missing from BuildInfo"
+            exit 1
+          fi
+          cat "$ABI_FILE"
+          if ! grep -Eq '^differ from stock:[[:space:]]+0$' "$ABI_FILE"; then
+            echo "::error title=ABI Gate::Symbol CRC drift detected!"
+            exit 1
+          fi
+          echo "[OK] KMI/ABI gate passed with 0 differing symbols"
+
+          # Gate 3: CONFIG_NOMOUNT=y built-in
+          BUILT_CFG="$(find "staging/${FILE_BASE}-BuildInfo" -name 'built.config' | head -n1)"
+          if [ "$USE_NOMOUNT" = "true" ]; then
+            if ! grep -qx 'CONFIG_NOMOUNT=y' "$BUILT_CFG"; then
+              echo "::error title=Config Gate::CONFIG_NOMOUNT=y missing or built as module!"
+              grep 'CONFIG_NOMOUNT' "$BUILT_CFG" || true
+              exit 1
+            fi
+            echo "[OK] CONFIG_NOMOUNT=y confirmed built-in"
+          fi
+
+          # Gate 4: Umbrella Sultan patch manifest
+          SULTAN_MANIFEST="$(find "staging/${FILE_BASE}-BuildInfo" -name 'umbrella-sultan-patches.txt' | head -n1 || true)"
+          if [ "$USE_SULTAN" = "true" ]; then
+            if [ -z "$SULTAN_MANIFEST" ] || ! grep -q 'TOTAL_APPLIED=22' "$SULTAN_MANIFEST"; then
+              echo "::error title=Sultan Gate::Expected 22 applied Sultan patches in manifest!"
+              [ -n "$SULTAN_MANIFEST" ] && cat "$SULTAN_MANIFEST"
+              exit 1
+            fi
+            echo "[OK] All 22 Umbrella Sultan patches confirmed applied"
+          fi
+
+          # Package AnyKernel3 ZIP cleanly with Umbrella Kernel branding
+          AK3_DIR="staging/${FILE_BASE}-AnyKernel3"
+          if [ ! -f "$AK3_DIR/anykernel.sh" ]; then
+            echo "::error title=AnyKernel3::anykernel.sh not found in $AK3_DIR"
+            exit 1
+          fi
+          sed -i "s/^kernel\.string=.*/kernel.string=${BRAND} Kernel 6.6.${SUBLEVEL}-android15-8 (BakaSU+SUSFS+NoMount+Sultan)/" "$AK3_DIR/anykernel.sh" || true
+          AK3_ZIP="$(pwd)/${OUT}/Umbrella-Kernel-${FILE_BASE}-AnyKernel3.zip"
+          (
+            cd "$AK3_DIR"
+            rm -rf .git .github README.md LICENSE 2>/dev/null || true
+            zip -qr9 "$AK3_ZIP" .
+          )
+
+          # Verify ZIP layout (POSIX slashes, root anykernel.sh, update-binary, Image)
+          python3 - "$AK3_ZIP" <<'PY'
+          import sys, zipfile
+          zpath = sys.argv[1]
+          with zipfile.ZipFile(zpath) as z:
+              names = z.namelist()
+              bad = [n for n in names if "\\" in n]
+              assert not bad, f"Backslashes in ZIP paths: {bad}"
+              for req in ("anykernel.sh", "META-INF/com/google/android/update-binary", "Image"):
+                  assert req in names, f"Missing required entry: {req} (got {names[:15]})"
+              print(f"[OK] Verified {zpath}: {len(names)} entries, root layout OK, backslashes=0")
+          PY
+
+          # Stage BuildInfo verification files
+          cp -f "$ABI_FILE" "$OUT/abi-gate.txt"
+          cp -f "$BUILT_CFG" "$OUT/built.config"
+          [ -n "$SULTAN_MANIFEST" ] && cp -f "$SULTAN_MANIFEST" "$OUT/umbrella-sultan-patches.txt"
+          FRAG_FILE="$(find "staging/${FILE_BASE}-BuildInfo" -name 'fragment-check.txt' | head -n1 || true)"
+          [ -n "$FRAG_FILE" ] && cp -f "$FRAG_FILE" "$OUT/fragment-check.txt"
+          SUMMARY_MD="$(find "staging/${FILE_BASE}-BuildInfo" -name 'build-summary-*.md' | head -n1 || true)"
+          [ -n "$SUMMARY_MD" ] && cp -f "$SUMMARY_MD" "$OUT/"
+
+          # Stage NoMount metamodule ZIP & BakaSU Manager APK
+          if [ -d "staging/NoMount-Metamodule" ]; then
+            NM_ZIP="$(find staging/NoMount-Metamodule -name '*.zip' | head -n1 || true)"
+            [ -n "$NM_ZIP" ] && cp -f "$NM_ZIP" "$OUT/NoMount-Metamodule-${NOMOUNT_SHA:0:7}.zip"
+          fi
+          if [ -d "staging/Umbrella-Manager-APK" ]; then
+            find staging/Umbrella-Manager-APK -name '*.apk' -exec cp -f {} "$OUT/" \;
+          fi
+
+          # Generate SHA256SUMS.txt
+          (
+            cd "$OUT"
+            sha256sum $(find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort) > SHA256SUMS.txt
+          )
+
+          # Generate structured CHANGELOG.md
+          {
+            echo "# Umbrella Kernel — ${FILE_BASE}"
+            echo ""
+            echo "- **Kernel String**: \`6.6.${SUBLEVEL}-android15-8-${BRAND}\`"
+            echo "- **Target Device**: Nothing Phone (4a) Pro (\`froggerpro\`, Snapdragon 7 Gen 4, ARM64 4k)"
+            echo "- **Feature Set**: \`${FEATURES}\`"
+            echo "- **BakaSU Commit**: \`${BAKASU_SHA}\`"
+            echo "- **SUSFS Commit**: \`${SUSFS_SHA}\`"
+            echo "- **NoMount Commit**: \`${NOMOUNT_SHA}\` (built-in \`CONFIG_NOMOUNT=y\` + metamodule)"
+            echo "- **CI Run**: ${RUN_URL}"
+            echo ""
+            echo "## KMI / ABI Verification"
+            echo '```'
+            cat "$ABI_FILE"
+            echo '```'
+            echo ""
+            if [ -n "$SULTAN_MANIFEST" ]; then
+              echo "## Applied Umbrella Sultan Patches"
+              echo '```'
+              cat "$SULTAN_MANIFEST"
+              echo '```'
+              echo ""
+            fi
+            echo "## Commits Since \`upstream-susfs\`"
+            git log --oneline origin/upstream-susfs..HEAD 2>/dev/null || git log -n 10 --oneline
+          } > "$OUT/CHANGELOG.md"
+
+          echo "=== Release bundle contents ==="
+          ls -lh "$OUT"
+          cat "$OUT/SHA256SUMS.txt"
+
+      - name: Upload Umbrella Kernel Release Bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: Umbrella-Kernel-${{ needs.resolve.outputs.file_base }}-Release
+          path: release-bundle/
+          if-no-files-found: error
+          compression-level: 9

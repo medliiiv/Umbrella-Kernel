@@ -1,0 +1,50 @@
+name: 'Apply Umbrella Sultan Optimizations'
+description: 'Apply deduplicated, KMI-safe Sultan Kernel power, scheduler/PELT, and memory compaction/zero-alloc patches'
+
+inputs:
+  kernel_version:
+    description: 'Kernel major.minor version (e.g., 6.6)'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Apply Sultan Kernel patchset (power, sched, mm)
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      env:
+        KERNEL_VERSION: ${{ inputs.kernel_version }}
+        PATCH_ROOT: ${{ github.workspace }}/.github/actions/umbrella-sultan/patches
+        REPORT_DIR: ${{ github.workspace }}/build-reports
+      run: |
+        set -euo pipefail
+        mkdir -p "$REPORT_DIR"
+        MANIFEST="$REPORT_DIR/umbrella-sultan-patches.txt"
+        : > "$MANIFEST"
+
+        if [ "$KERNEL_VERSION" != "6.6" ]; then
+          echo "umbrella-sultan: skipping patchset on kernel $KERNEL_VERSION (targeted for android15-6.6)"
+          echo "SKIPPED: kernel_version=$KERNEL_VERSION (targeted for 6.6)" >> "$MANIFEST"
+          exit 0
+        fi
+
+        TOTAL=0
+        for group in power sched mm; do
+          gdir="$PATCH_ROOT/$group"
+          [ -d "$gdir" ] || continue
+          echo "=== Applying Umbrella Sultan group: $group ==="
+          echo "[$group]" >> "$MANIFEST"
+          for patch_file in $(LC_ALL=C find "$gdir" -maxdepth 1 -type f -name '*.patch' | sort); do
+            pname="$(basename "$patch_file")"
+            echo "  -> $group/$pname"
+            if ! patch -p1 --forward --batch --fuzz=0 < "$patch_file"; then
+              echo "::error title=Umbrella Sultan patch failed::$group/$pname failed to apply cleanly (fuzz=0)"
+              exit 1
+            fi
+            echo "OK $group/$pname" >> "$MANIFEST"
+            TOTAL=$((TOTAL + 1))
+          done
+        done
+
+        echo "TOTAL_APPLIED=$TOTAL" >> "$MANIFEST"
+        echo "[+] Applied $TOTAL Umbrella Sultan patches cleanly with zero fuzz"

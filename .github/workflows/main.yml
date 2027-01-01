@@ -114,6 +114,10 @@ on:
         description: "Performance"
         type: boolean
         default: false
+      use_sultan:
+        description: "Umbrella Sultan KMI-safe optimizations (power, sched/PELT, mm/compaction)"
+        type: boolean
+        default: true
       use_bpf:
         description: "BPF Stack (BTF + eBPF + FUSE-BPF). Stock =y on 5.15+; on android12-5.10 this step is the only thing that enables BTF"
         type: boolean
@@ -504,7 +508,8 @@ jobs:
           F_DS="${{ inputs.use_ds }}";          F_USBA="${{ inputs.use_usba }}"
           F_NTSYNC="${{ inputs.use_ntsync }}"
           F_PTRACE="${{ inputs.use_ptrace }}";  F_UNICODE="${{ inputs.use_unicode }}"
-          F_PERF="${{ inputs.use_perf }}"; F_MISC="${{ inputs.use_misc }}"
+          F_PERF="${{ inputs.use_perf }}"; F_SULTAN="${{ inputs.use_sultan }}"
+          F_MISC="${{ inputs.use_misc }}"
           F_BPF="${{ inputs.use_bpf }}"
 
           FEATURES=""
@@ -518,6 +523,7 @@ jobs:
           [ "$F_PTRACE" = "true" ] && FEATURES="${FEATURES}Ptrace+"
           [ "$F_UNICODE" = "true" ] && FEATURES="${FEATURES}Unicode+"
           [ "$F_PERF" = "true" ] && FEATURES="${FEATURES}Perf+"
+          [ "$F_SULTAN" = "true" ] && FEATURES="${FEATURES}Sultan+"
           [ "$F_MISC" = "true" ] && FEATURES="${FEATURES}Misc+"
           [ "$F_BPF" = "true" ] && FEATURES="${FEATURES}BPF+"
           echo "feature_set=${FEATURES%+}" >> "$GITHUB_OUTPUT"

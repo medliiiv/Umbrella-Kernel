@@ -308,6 +308,12 @@ jobs:
         with:
           kernel_version: ${{ inputs.kernel_version }}
 
+      - name: Apply Umbrella Sultan Optimizations
+        uses: ./.github/actions/umbrella-sultan
+        if: contains(inputs.feature_set, 'Sultan')
+        with:
+          kernel_version: ${{ inputs.kernel_version }}
+
       - name: Setup Misc Configs
         # Gateable now: this is a baseline, not a requirement. Features that do need
         # overlayfs or tmpfs xattr carry those configs in their own fragments.
