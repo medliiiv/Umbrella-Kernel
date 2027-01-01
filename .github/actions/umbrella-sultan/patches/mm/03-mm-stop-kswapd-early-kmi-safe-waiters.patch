@@ -1,0 +1,129 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] mm: Stop kswapd early when nothing is waiting for it to free pages
+
+Squashed KMI-safe adaptation of kerneltoast/android_kernel_google_tensynos
+commits e0adb7f63d, 41d2838014, and 6e6c126528 for android15-6.6.127:
+uses global atomic_long_t kswapd_waiters in mm/internal.h instead of
+modifying struct pglist_data in include/linux/mmzone.h, preserving all
+Android vendor hooks and GKI KMI symbol CRCs.
+---
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -720,6 +720,7 @@
+ extern void post_alloc_hook(struct page *page, unsigned int order,
+ 					gfp_t gfp_flags);
+ extern int user_min_free_kbytes;
++extern atomic_long_t kswapd_waiters;
+ 
+ void free_unref_page(struct page *page, unsigned int order);
+ void free_unref_folios(struct folio_batch *fbatch);
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -101,6 +101,8 @@
+  */
+ #define FPI_TO_TAIL		((__force fpi_t)BIT(1))
+ 
++atomic_long_t kswapd_waiters = ATOMIC_LONG_INIT(0);
++
+ /* prevent >1 _updater_ of zone percpu pageset ->high and ->batch fields */
+ static DEFINE_MUTEX(pcp_batch_high_lock);
+ #define MIN_PERCPU_PAGELIST_HIGH_FRACTION (8)
+@@ -4496,6 +4498,7 @@
+ 	int reserve_flags;
+ 	unsigned long alloc_start = jiffies;
+ 	bool should_alloc_retry = false;
++	bool woke_kswapd = false;
+ 	unsigned long direct_reclaim_retries = 0;
+ 	unsigned long pages_reclaimed = 0;
+ 	int retry_loop_count = 0;
+@@ -4541,8 +4544,13 @@
+ 			goto nopage;
+ 	}
+ 
+-	if (alloc_flags & ALLOC_KSWAPD)
++	if (alloc_flags & ALLOC_KSWAPD) {
++		if (!woke_kswapd) {
++			atomic_long_inc(&kswapd_waiters);
++			woke_kswapd = true;
++		}
+ 		wake_all_kswapds(order, gfp_mask, ac);
++	}
+ 
+ 	if (can_direct_reclaim && !direct_reclaim_retries && !(current->flags & PF_MEMALLOC)) {
+ 		/*
+@@ -4811,6 +4819,8 @@
+ 	warn_alloc(gfp_mask, ac->nodemask,
+ 			"page allocation failure: order:%u", order);
+ got_pg:
++	if (woke_kswapd)
++		atomic_long_dec(&kswapd_waiters);
+ 	trace_android_vh_alloc_pages_slowpath(gfp_mask, order, alloc_start);
+ 	trace_android_vh_alloc_pages_slowpath_end(&gfp_mask, order, alloc_start,
+ 			stime, did_some_progress, pages_reclaimed, retry_loop_count);
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -7217,7 +7217,7 @@
+ 	return 0;
+ }
+ 
+-static bool allow_direct_reclaim(pg_data_t *pgdat)
++static bool allow_direct_reclaim(pg_data_t *pgdat, bool using_kswapd)
+ {
+ 	struct zone *zone;
+ 	unsigned long pfmemalloc_reserve = 0;
+@@ -7245,6 +7245,10 @@
+ 		return true;
+ 
+ 	wmark_ok = free_pages > pfmemalloc_reserve / 2;
++
++	/* The throttled direct reclaimer is now a kswapd waiter */
++	if (unlikely(!using_kswapd && !wmark_ok))
++		atomic_long_inc(&kswapd_waiters);
+ 
+ 	/* kswapd must be awake if processes are being throttled */
+ 	if (!wmark_ok && waitqueue_active(&pgdat->kswapd_wait)) {
+@@ -7312,7 +7316,7 @@
+ 
+ 		/* Throttle based on the first usable node */
+ 		pgdat = zone->zone_pgdat;
+-		if (allow_direct_reclaim(pgdat))
++		if (allow_direct_reclaim(pgdat, gfp_mask & __GFP_KSWAPD_RECLAIM))
+ 			goto out;
+ 		break;
+ 	}
+@@ -7338,12 +7342,14 @@
+ 	 */
+ 	if (!(gfp_mask & __GFP_FS))
+ 		wait_event_interruptible_timeout(pgdat->pfmemalloc_wait,
+-			allow_direct_reclaim(pgdat), HZ);
++			allow_direct_reclaim(pgdat, true), HZ);
+ 	else
+ 		/* Throttle until kswapd wakes the process */
+ 		wait_event_killable(zone->zone_pgdat->pfmemalloc_wait,
+-			allow_direct_reclaim(pgdat));
+-
++			allow_direct_reclaim(pgdat, true));
++
++	if (unlikely(!(gfp_mask & __GFP_KSWAPD_RECLAIM)))
++		atomic_long_dec(&kswapd_waiters);
+ 	if (fatal_signal_pending(current))
+ 		return true;
+ 
+@@ -7877,14 +7883,15 @@
+ 		 * able to safely make forward progress. Wake them
+ 		 */
+ 		if (waitqueue_active(&pgdat->pfmemalloc_wait) &&
+-				allow_direct_reclaim(pgdat))
++				allow_direct_reclaim(pgdat, true))
+ 			wake_up_all(&pgdat->pfmemalloc_wait);
+ 
+ 		/* Check if kswapd should be suspending */
+ 		__fs_reclaim_release(_THIS_IP_);
+ 		ret = try_to_freeze();
+ 		__fs_reclaim_acquire(_THIS_IP_);
+-		if (ret || kthread_should_stop())
++		if (ret || kthread_should_stop() ||
++		    !atomic_long_read(&kswapd_waiters))
+ 			break;
+ 
+ 		/*

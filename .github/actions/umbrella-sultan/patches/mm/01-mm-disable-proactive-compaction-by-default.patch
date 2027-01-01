@@ -1,0 +1,17 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] mm: Disable proactive compaction by default
+
+Ported from kerneltoast/android_kernel_google_tensynos commit c7390f5ac9.
+Still runtime-tunable via /proc/sys/vm/compaction_proactiveness.
+---
+--- a/mm/compaction.c
++++ b/mm/compaction.c
+@@ -1852,7 +1852,7 @@
+  * aggressively the kernel should compact memory in the
+  * background. It takes values in the range [0, 100].
+  */
+-static unsigned int __read_mostly sysctl_compaction_proactiveness = 20;
++static unsigned int __read_mostly sysctl_compaction_proactiveness;
+ static int sysctl_extfrag_threshold = 500;
+ static int __read_mostly sysctl_compact_memory;
+ 

@@ -1,0 +1,47 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] binder: Stub out debug prints by default
+
+Ported from kerneltoast/android_kernel_google_tensynos commit a5b967985d
+to android15-6.6.127 (matching int mask parameter type).
+---
+--- a/drivers/android/binder.c
++++ b/drivers/android/binder.c
+@@ -136,6 +136,7 @@
+ module_param_call(stop_on_user_error, binder_set_stop_on_user_error,
+ 	param_get_int, &binder_stop_on_user_error, 0644);
+ 
++#ifdef DEBUG
+ static __printf(2, 3) void binder_debug(int mask, const char *format, ...)
+ {
+ 	struct va_format vaf;
+@@ -149,10 +150,16 @@
+ 		va_end(args);
+ 	}
+ }
++#else
++static inline void binder_debug(int mask, const char *fmt, ...)
++{
++}
++#endif
+ 
+ #define binder_txn_error(x...) \
+ 	binder_debug(BINDER_DEBUG_FAILED_TRANSACTION, x)
+ 
++#ifdef DEBUG
+ static __printf(1, 2) void binder_user_error(const char *format, ...)
+ {
+ 	struct va_format vaf;
+@@ -169,6 +176,13 @@
+ 	if (binder_stop_on_user_error)
+ 		binder_stop_on_user_error = 2;
+ }
++#else
++static inline void binder_user_error(const char *fmt, ...)
++{
++	if (binder_stop_on_user_error)
++		binder_stop_on_user_error = 2;
++}
++#endif
+ 
+ #define binder_set_extended_error(ee, _id, _command, _param) \
+ 	do { \
